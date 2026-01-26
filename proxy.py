@@ -9,6 +9,7 @@ Microsoft Copilot Studio agents using the Direct-to-Engine API.
 import logging
 import os
 import json
+import time
 import uuid
 from typing import Optional
 
@@ -54,7 +55,7 @@ BASE_URL = os.getenv("BASE_URL", f"http://localhost:{PORT}")
 
 
 # ============================================================================
-# MIDDLEWARE: Request Logging (Copied from ice cream agent)
+# MIDDLEWARE: Request Logging
 # ============================================================================
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
@@ -139,7 +140,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
 
 # ============================================================================
-# AUTH: Azure AD Authentication (Copied from ice cream agent)
+# AUTH: Azure AD Authentication
 # ============================================================================
 
 class AzureADUser(SimpleUser):
@@ -370,50 +371,20 @@ def init_msal_client():
     )
 
 
-def get_power_platform_scope() -> str:
-    """
-    Get the appropriate Power Platform API scope based on cloud configuration.
+class CloudConfig:
+    """Centralized cloud configuration for Power Platform"""
 
-    Returns:
-        str: The scope URL for the configured cloud
-    """
-    cloud = os.getenv("COPILOT_CLOUD")
-
-    # Map cloud settings to Power Platform API endpoints
-    cloud_scopes = {
+    # Cloud scope mapping
+    CLOUD_SCOPES = {
         "usgovernment": "https://api.gov.powerplatform.microsoft.us/.default",
         "usgovernmenthigh": "https://high.api.powerplatform.microsoft.us/.default",
         "dod": "https://api.powerplatform.appsplatform.us/.default",
         "china": "https://api.powerplatform.partner.microsoftonline.cn/.default",
+        "public": "https://api.powerplatform.com/.default",
     }
 
-    # Default to commercial cloud
-    if not cloud or cloud.lower() == "public":
-        return "https://api.powerplatform.com/.default"
-
-    scope = cloud_scopes.get(cloud.lower())
-    if not scope:
-        logger.warning(f"Unknown cloud '{cloud}', defaulting to commercial cloud scope")
-        return "https://api.powerplatform.com/.default"
-
-    logger.info(f"Using Power Platform scope for cloud '{cloud}': {scope}")
-    return scope
-
-
-def get_power_platform_cloud_enum() -> Optional[PowerPlatformCloud]:
-    """
-    Get the PowerPlatformCloud enum value based on config.
-
-    Returns:
-        Optional[PowerPlatformCloud]: The cloud enum value, or None for commercial cloud
-    """
-    cloud = os.getenv("COPILOT_CLOUD")
-
-    if not cloud or cloud.lower() == "public":
-        return PowerPlatformCloud.PROD  # Commercial cloud
-
-    # Map string values to enum
-    cloud_map = {
+    # Cloud enum mapping
+    CLOUD_ENUM_MAP = {
         "usgovernment": PowerPlatformCloud.GOV,
         "gov": PowerPlatformCloud.GOV,
         "usgovernmenthigh": PowerPlatformCloud.HIGH,
@@ -421,34 +392,47 @@ def get_power_platform_cloud_enum() -> Optional[PowerPlatformCloud]:
         "dod": PowerPlatformCloud.DOD,
         "china": PowerPlatformCloud.MOONCAKE,
         "mooncake": PowerPlatformCloud.MOONCAKE,
+        "public": PowerPlatformCloud.PROD,
     }
 
-    cloud_enum = cloud_map.get(cloud.lower())
-    if cloud_enum:
-        logger.info(f"Using Power Platform cloud: {cloud_enum}")
+    @staticmethod
+    def get_scope() -> str:
+        """Get Power Platform API scope for current cloud configuration"""
+        cloud = os.getenv("COPILOT_CLOUD", "public").lower()
+        scope = CloudConfig.CLOUD_SCOPES.get(cloud, CloudConfig.CLOUD_SCOPES["public"])
+
+        if cloud not in CloudConfig.CLOUD_SCOPES:
+            logger.warning(f"Unknown cloud '{cloud}', defaulting to public cloud scope")
+        else:
+            logger.info(f"Using Power Platform scope for cloud '{cloud}': {scope}")
+
+        return scope
+
+    @staticmethod
+    def get_cloud_enum() -> PowerPlatformCloud:
+        """Get PowerPlatformCloud enum for current configuration"""
+        cloud = os.getenv("COPILOT_CLOUD", "public").lower()
+        cloud_enum = CloudConfig.CLOUD_ENUM_MAP.get(cloud, PowerPlatformCloud.PROD)
+
+        if cloud not in CloudConfig.CLOUD_ENUM_MAP:
+            logger.warning(f"Unknown cloud '{cloud}', defaulting to PROD")
+        else:
+            logger.info(f"Using Power Platform cloud: {cloud_enum}")
+
         return cloud_enum
 
-    logger.warning(f"Unknown cloud '{cloud}', defaulting to PROD")
-    return PowerPlatformCloud.PROD
+    @staticmethod
+    def get_agent_type() -> AgentType:
+        """Get AgentType enum from configuration"""
+        agent_type = os.getenv("COPILOT_AGENT_TYPE", "published").lower()
 
+        if agent_type == "prebuilt":
+            return AgentType.PREBUILT
 
-def get_agent_type_enum() -> Optional[AgentType]:
-    """
-    Get the AgentType enum value based on config.
+        if agent_type != "published":
+            logger.warning(f"Unknown agent type '{agent_type}', defaulting to PUBLISHED")
 
-    Returns:
-        Optional[AgentType]: The agent type enum value, or None (defaults to PUBLISHED)
-    """
-    agent_type = os.getenv("COPILOT_AGENT_TYPE")
-
-    if not agent_type or agent_type.lower() == "published":
         return AgentType.PUBLISHED
-
-    if agent_type.lower() == "prebuilt":
-        return AgentType.PREBUILT
-
-    logger.warning(f"Unknown agent type '{agent_type}', defaulting to PUBLISHED")
-    return AgentType.PUBLISHED
 
 
 def exchange_token_for_mcs(user_token: str) -> str:
@@ -468,7 +452,7 @@ def exchange_token_for_mcs(user_token: str) -> str:
 
     try:
         # Get the appropriate scope based on cloud configuration
-        scope = get_power_platform_scope()
+        scope = CloudConfig.get_scope()
 
         msal_app = init_msal_client()
         result = msal_app.acquire_token_on_behalf_of(
@@ -507,7 +491,7 @@ def get_mcs_token_direct() -> str:
 
     try:
         # Get the appropriate scope based on cloud configuration
-        scope = get_power_platform_scope()
+        scope = CloudConfig.get_scope()
 
         msal_app = init_msal_client()
         result = msal_app.acquire_token_for_client(
@@ -548,7 +532,24 @@ class MCSProxyExecutor(AgentExecutor):
         super().__init__()
         # In-memory state: context_id -> {conversation_id, last_activity}
         self.conversations = {}
-        logger.info("MCS Proxy Agent initialized")
+        # Conversation TTL in seconds (default: 24 hours)
+        self.conversation_ttl = int(os.getenv("CONVERSATION_TTL", "86400"))
+        logger.info(f"MCS Proxy Agent initialized (conversation TTL: {self.conversation_ttl}s)")
+
+    def cleanup_expired_conversations(self) -> None:
+        """Remove conversations that haven't been active within the TTL period"""
+        now = time.time()
+        expired = [
+            ctx_id for ctx_id, state in self.conversations.items()
+            if now - state.get("last_activity", 0) > self.conversation_ttl
+        ]
+
+        for ctx_id in expired:
+            logger.info(f"Cleaning up expired conversation: {ctx_id}")
+            del self.conversations[ctx_id]
+
+        if expired:
+            logger.info(f"Cleaned up {len(expired)} expired conversations")
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Execute the A2A request by proxying to MCS"""
@@ -562,16 +563,25 @@ class MCSProxyExecutor(AgentExecutor):
             logger.info(f"  Task ID: {task_id}")
             logger.info(f"  User input: {user_input}")
 
+            # Clean up expired conversations periodically
+            if len(self.conversations) > 0:
+                self.cleanup_expired_conversations()
+
             # Get or create conversation state
             conv_state = self.conversations.get(context_id)
             if not conv_state:
                 # Generate a new conversation ID for Copilot Studio
                 new_conv_id = str(uuid.uuid4())
                 logger.info(f"Creating new conversation for context: {context_id} with ID: {new_conv_id}")
-                conv_state = {"conversation_id": new_conv_id}
+                conv_state = {
+                    "conversation_id": new_conv_id,
+                    "last_activity": time.time()
+                }
                 self.conversations[context_id] = conv_state
             else:
                 logger.info(f"Continuing existing conversation: {conv_state['conversation_id']}")
+                # Update last activity timestamp
+                conv_state["last_activity"] = time.time()
 
             # Extract user token from request context
             user_token = self._extract_user_token(context)
@@ -589,8 +599,8 @@ class MCSProxyExecutor(AgentExecutor):
             settings = ConnectionSettings(
                 environment_id=os.getenv("COPILOT_ENVIRONMENT_ID"),
                 agent_identifier=os.getenv("COPILOT_AGENT_IDENTIFIER"),
-                cloud=get_power_platform_cloud_enum(),  # Get proper enum value
-                copilot_agent_type=get_agent_type_enum(),  # Get proper enum value
+                cloud=CloudConfig.get_cloud_enum(),
+                copilot_agent_type=CloudConfig.get_agent_type(),
                 custom_power_platform_cloud=os.getenv("CUSTOM_POWER_PLATFORM_CLOUD")  # Custom cloud URL
             )
             client = CopilotClient(settings, mcs_token)
