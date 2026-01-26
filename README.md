@@ -36,19 +36,19 @@ A user is working with an agent that has A2A capabilities. That agent can commun
              │
              │ A2A Protocol
              │
-    ┌────────┴─────────────────────────────────────┐
-    │                                               │
-    ▼                                               ▼
-┌───────────┐  ┌──────────┐  ┌──────────┐  ┌───────────┐
-│  Cloud    │  │ OpenAI   │  │LangGraph │  │ Homegrown │
-│  Agent    │  │  Agent   │  │  Agent   │  │   Agent   │
-│  (A2A)    │  │  (A2A)   │  │  (A2A)   │  │   (A2A)   │
-└───────────┘  └──────────┘  └──────────┘  └───────────┘
+    ┌────────┼────────┬──────────┬───────────┐
+    │        │        │          │           │
+    ▼        ▼        ▼          ▼           ▼
+┌───────┐ ┌──────┐ ┌────────┐ ┌─────────┐ ┌─────┐
+│ Cloud │ │OpenAI│ │LangGraph│ │Homegrown│ │ ERP │
+│ Agent │ │Agent │ │ Agent  │ │  Agent  │ │Agent│
+│ (A2A) │ │(A2A) │ │  (A2A) │ │  (A2A)  │ │(A2A)│
+└───────┘ └──────┘ └────────┘ └─────────┘ └─────┘
 
-✅ Your agent can talk to all A2A agents
+✅ Your agent can talk to ALL A2A agents
 
 
-     ❌  But it can't talk to Copilot Studio!
+     ❌  But it CAN'T talk to Copilot Studio!
 
                     ┌────────────────┐
                     │ Copilot Studio │
@@ -76,29 +76,29 @@ A user is working with an agent that has A2A capabilities. That agent can commun
              │
              │ A2A Protocol
              │
-    ┌────────┴──────────────────────────────────────┬──────────────┐
-    │                                                │              │
-    ▼                                                ▼              ▼
-┌───────────┐  ┌──────────┐  ┌──────────┐  ┌───────────┐  ┌──────────────┐
-│  Cloud    │  │ OpenAI   │  │LangGraph │  │ Homegrown │  │ 🌉 A2A Proxy │
-│  Agent    │  │  Agent   │  │  Agent   │  │   Agent   │  │              │
-│  (A2A)    │  │  (A2A)   │  │  (A2A)   │  │   (A2A)   │  │  (Protocol   │
-└───────────┘  └──────────┘  └──────────┘  └───────────┘  │  Translator) │
-                                                            └──────┬───────┘
-                                                                   │
-                                                                   │ Agent SDK
-                                                                   │ (Direct-to-Engine)
-                                                                   │ + OBO Token Exchange
-                                                                   │
-                                                                   ▼
-                                                          ┌────────────────┐
-                                                          │ Copilot Studio │
-                                                          │  + Power       │
-                                                          │  + Dynamics    │
-                                                          │  + Dataverse   │
-                                                          └────────────────┘
+    ┌────────┼────────┬──────────┬───────────┬─────────────┐
+    │        │        │          │           │             │
+    ▼        ▼        ▼          ▼           ▼             ▼
+┌───────┐ ┌──────┐ ┌────────┐ ┌─────────┐ ┌─────┐  ┌──────────────┐
+│ Cloud │ │OpenAI│ │LangGraph│ │Homegrown│ │ ERP │  │ 🌉 A2A Proxy │
+│ Agent │ │Agent │ │ Agent  │ │  Agent  │ │Agent│  │              │
+│ (A2A) │ │(A2A) │ │  (A2A) │ │  (A2A)  │ │(A2A)│  │  (Protocol   │
+└───────┘ └──────┘ └────────┘ └─────────┘ └─────┘  │  Translator) │
+                                                     └──────┬───────┘
+                                                            │
+                                                            │ Agent SDK
+                                                            │ (Direct-to-Engine)
+                                                            │ + OBO Token Exchange
+                                                            │
+                                                            ▼
+                                                   ┌────────────────┐
+                                                   │ Copilot Studio │
+                                                   │  + Power       │
+                                                   │  + Dynamics    │
+                                                   │  + Dataverse   │
+                                                   └────────────────┘
 
-✅ Your agent can now talk to Copilot Studio via A2A
+✅ Your agent can now talk to ALL agents including Copilot Studio
 ✅ Protocol translation happens seamlessly
 ✅ User identity preserved through OBO token exchange
 ```
