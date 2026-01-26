@@ -1,93 +1,115 @@
 # MCS Proxy A2A Server
 
-> **💡 The Inspiration:** Your CEO wants "one AI interface for everything." Your Engineering team standardized on A2A protocol. Your specialized agents need to talk to each other. This proxy is the universal translator that makes Copilot Studio play nice with everyone else.
+> **💡 The Problem:** You're using an agent that speaks A2A. It can talk to cloud-based agents, OpenAI agents, LangGraph agents, homegrown agents, ERP agents... but it **can't talk to Copilot Studio** (yet). This proxy fixes that.
 
 ---
 
-## 🎭 The Scenario: Agent-to-Agent Communication
+## 🎭 The Scenario: A2A Agent Wants to Talk to Copilot Studio
 
-**Imagine building a multi-agent system where agents collaborate:**
+**Here's the situation:**
 
-You have multiple specialized AI agents that need to work together:
-- 💻 **GitHub Copilot / Claude Code** - Coding assistant (speaks A2A)
-- 🎯 **Copilot Studio** - Customer support bot with Power Platform/Dynamics integrations
-- 📊 **ChatGPT** - Data analysis assistant (speaks A2A)
-- 🔀 **LangGraph** - Complex workflow orchestrator (speaks A2A)
-- 🏠 **Homegrown Python agent** - Internal tools and automation (speaks A2A)
+A user is working with an agent that has A2A capabilities. That agent can communicate with:
+- ✅ **Cloud-based agents** (A2A)
+- ✅ **OpenAI-based agents** (A2A)
+- ✅ **LangGraph agents** (A2A)
+- ✅ **Homegrown agents** (A2A)
+- ✅ **ERP agents** (A2A)
+- ✅ **Any other agent speaking A2A**
+- ❌ **Copilot Studio agents** (Direct-to-Engine only)
 
-**The Use Case:** Your coding assistant (Claude Code) needs to ask your customer support bot (Copilot Studio) about a customer's ticket status while helping a developer debug an issue. Or your data analyst (ChatGPT) needs to query Copilot Studio for CRM data to generate a report.
+**The Problem:** Copilot Studio doesn't speak A2A yet, so it's excluded from the agent ecosystem.
 
-**The Problem:** Copilot Studio can't speak A2A yet, so your agents can't talk to it directly.
-
-**Why it's funny (but true):** Your CEO wants one unified AI ecosystem. Your Engineering VP mandated A2A as the standard. Your customer support team built their incredible bot in Copilot Studio (with all those sweet Power Automate flows). Someone's gotta be the mediator at this AI family reunion.
+**Why it matters:** Your Copilot Studio agent has all your company's Power Platform, Dynamics, and Dataverse integrations. It's incredibly valuable, but your A2A agent can't talk to it. That's frustrating.
 
 ### Without This Proxy
 
 ```
-  ┌─────────────┐         ┌──────────┐         ┌──────────┐         ┌──────────┐
-  │   Claude    │  A2A    │ ChatGPT  │  A2A    │LangGraph │  A2A    │Homegrown │
-  │    Code     │◄───────►│  (A2A)   │◄───────►│  (A2A)   │◄───────►│  (A2A)   │
-  │   (A2A)     │         └──────────┘         └──────────┘         └──────────┘
-  └─────────────┘
-        │
-        │ "Hey Copilot Studio, what's the status of ticket #123?"
-        ▼
-        ❌  Can't communicate!
+    ┌──────────────────┐
+    │      User        │
+    └────────┬─────────┘
+             │
+             ▼
+    ┌──────────────────┐
+    │   Your Agent     │
+    │     (A2A)        │
+    └────────┬─────────┘
+             │
+             │ A2A Protocol
+             │
+    ┌────────┴─────────────────────────────────────┐
+    │                                               │
+    ▼                                               ▼
+┌───────────┐  ┌──────────┐  ┌──────────┐  ┌───────────┐
+│  Cloud    │  │ OpenAI   │  │LangGraph │  │ Homegrown │
+│  Agent    │  │  Agent   │  │  Agent   │  │   Agent   │
+│  (A2A)    │  │  (A2A)   │  │  (A2A)   │  │   (A2A)   │
+└───────────┘  └──────────┘  └──────────┘  └───────────┘
 
-                                ┌────────────────┐
-                                │ Copilot Studio │
-                                │  (Direct-to-   │
-                                │   Engine only) │
-                                │ + Power        │
-                                │ + Dynamics     │
-                                │ + Dataverse    │
-                                └────────────────┘
+✅ Your agent can talk to all A2A agents
 
-        ❌ Agents can't collaborate with Copilot Studio
-        ❌ Protocol mismatch blocks agent-to-agent communication
-        ❌ VP of Customer Support is sending passive-aggressive emails
+
+     ❌  But it can't talk to Copilot Studio!
+
+                    ┌────────────────┐
+                    │ Copilot Studio │
+                    │  (Direct-to-   │
+                    │   Engine only) │
+                    │                │
+                    │ + Power        │
+                    │ + Dynamics     │
+                    │ + Dataverse    │
+                    └────────────────┘
 ```
 
 ### With This Proxy 🎉
 
 ```
-  ┌─────────────┐         ┌──────────┐         ┌──────────┐         ┌──────────┐
-  │   Claude    │  A2A    │ ChatGPT  │  A2A    │LangGraph │  A2A    │Homegrown │
-  │    Code     │◄───────►│  (A2A)   │◄───────►│  (A2A)   │◄───────►│  (A2A)   │
-  │   (A2A)     │         └──────────┘         └──────────┘         └──────────┘
-  └──────┬──────┘
-         │
-         │ A2A: "Ask customer support about ticket #123"
-         ▼
-    ┌─────────────────┐
-    │  🌉 A2A Proxy   │
-    │                 │  ← OBO Token Exchange
-    │  (Protocol      │  ← User Identity Preserved
-    │   Translator)   │
-    └────────┬────────┘
+    ┌──────────────────┐
+    │      User        │
+    └────────┬─────────┘
              │
-             │ Agent SDK (Direct-to-Engine)
              ▼
-    ┌────────────────┐
-    │ Copilot Studio │
-    │  + Power       │
-    │  + Dynamics    │
-    │  + Dataverse   │
-    └────────────────┘
+    ┌──────────────────┐
+    │   Your Agent     │
+    │     (A2A)        │
+    └────────┬─────────┘
+             │
+             │ A2A Protocol
+             │
+    ┌────────┴──────────────────────────────────────┬──────────────┐
+    │                                                │              │
+    ▼                                                ▼              ▼
+┌───────────┐  ┌──────────┐  ┌──────────┐  ┌───────────┐  ┌──────────────┐
+│  Cloud    │  │ OpenAI   │  │LangGraph │  │ Homegrown │  │ 🌉 A2A Proxy │
+│  Agent    │  │  Agent   │  │  Agent   │  │   Agent   │  │              │
+│  (A2A)    │  │  (A2A)   │  │  (A2A)   │  │   (A2A)   │  │  (Protocol   │
+└───────────┘  └──────────┘  └──────────┘  └───────────┘  │  Translator) │
+                                                            └──────┬───────┘
+                                                                   │
+                                                                   │ Agent SDK
+                                                                   │ (Direct-to-Engine)
+                                                                   │ + OBO Token Exchange
+                                                                   │
+                                                                   ▼
+                                                          ┌────────────────┐
+                                                          │ Copilot Studio │
+                                                          │  + Power       │
+                                                          │  + Dynamics    │
+                                                          │  + Dataverse   │
+                                                          └────────────────┘
 
-        ✅ Agents can now collaborate with Copilot Studio via A2A
-        ✅ Protocol translation happens seamlessly
-        ✅ User identity preserved through OBO token exchange
-        ✅ Everyone's happy at the quarterly all-hands meeting
+✅ Your agent can now talk to Copilot Studio via A2A
+✅ Protocol translation happens seamlessly
+✅ User identity preserved through OBO token exchange
 ```
 
-### Real-World Benefits
+### What This Enables
 
-- **Agent Collaboration:** Enable agent-to-agent communication across different platforms
-- **Protocol Standardization:** All agents speak A2A, proxy handles the translation
-- **User Identity:** OBO flow ensures queries have proper context and permissions
-- **Future-Proofing:** When Copilot Studio adds native A2A support, swap the proxy for direct connection
-- **No Rewrites:** Leverage existing Copilot Studio investments without starting over
+- **Universal Agent Communication:** Your A2A agent can finally talk to Copilot Studio
+- **Protocol Translation:** A2A ↔ Direct-to-Engine conversion handled automatically
+- **User Identity Preservation:** OBO flow ensures proper authentication and permissions
+- **No Rewrites:** Keep your Copilot Studio investments, just add A2A capability
+- **Future-Proof:** When Copilot Studio adds native A2A, swap proxy for direct connection
 
 ---
 
