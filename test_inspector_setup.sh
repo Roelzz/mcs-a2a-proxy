@@ -117,11 +117,24 @@ echo -e "${GREEN}Configuration for A2A Inspector${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo ""
 
+# Get agent card URL from the actual agent card JSON
+AGENT_CARD_JSON=$(curl -s "$AGENT_CARD_URL" 2>/dev/null || curl -s -H "Authorization: Bearer $TOKEN" "$AGENT_CARD_URL" 2>/dev/null)
+AGENT_BASE_URL=$(echo "$AGENT_CARD_JSON" | jq -r '.url' 2>/dev/null)
+
 # Configuration instructions
 echo -e "${CYAN}Server Configuration:${NC}"
 echo -e "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo -e "${BLUE}Server URL:${NC}"
+echo -e "${BLUE}Test Endpoint (localhost):${NC}"
 echo -e "  $SERVER_URL"
+echo ""
+if [ -n "$AGENT_BASE_URL" ] && [ "$AGENT_BASE_URL" != "null" ]; then
+    echo -e "${BLUE}Agent Base URL (from agent card):${NC}"
+    echo -e "  ${CYAN}$AGENT_BASE_URL${NC}"
+    if [[ "$AGENT_BASE_URL" == *"localhost"* ]]; then
+        echo -e "  ${YELLOW}⚠ Using localhost - update BASE_URL in .env for external access${NC}"
+    fi
+    echo ""
+fi
 echo ""
 
 if [ "$NEEDS_AUTH" = true ]; then

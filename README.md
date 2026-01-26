@@ -1,83 +1,92 @@
 # MCS Proxy A2A Server
 
-> **💡 The Inspiration:** Your CEO wants "one AI interface for everything." Your Engineering team standardized on A2A protocol. Your specialized agents each speak their own language. This proxy is the universal translator that makes Copilot Studio play nice with everyone else.
+> **💡 The Inspiration:** Your CEO wants "one AI interface for everything." Your Engineering team standardized on A2A protocol. Your specialized agents need to talk to each other. This proxy is the universal translator that makes Copilot Studio play nice with everyone else.
 
 ---
 
-## 🎭 The Scenario: Multi-Vendor Agent Orchestration
+## 🎭 The Scenario: Agent-to-Agent Communication
 
-**Imagine you're building an enterprise AI platform:**
+**Imagine building a multi-agent system where agents collaborate:**
 
-Your smart router needs to orchestrate requests across multiple specialized agents:
-- 💻 **Coding questions** → GitHub Copilot or Claude Code (speaks A2A)
-- 🎯 **Customer support** → Copilot Studio (has all your Power Platform/Dynamics integrations)
-- 📊 **Data analysis** → ChatGPT (speaks A2A)
-- 🔀 **Complex workflows** → LangGraph agent (speaks A2A)
-- 🏠 **Internal tools** → Your homegrown Python agent (speaks A2A)
+You have multiple specialized AI agents that need to work together:
+- 💻 **GitHub Copilot / Claude Code** - Coding assistant (speaks A2A)
+- 🎯 **Copilot Studio** - Customer support bot with Power Platform/Dynamics integrations
+- 📊 **ChatGPT** - Data analysis assistant (speaks A2A)
+- 🔀 **LangGraph** - Complex workflow orchestrator (speaks A2A)
+- 🏠 **Homegrown Python agent** - Internal tools and automation (speaks A2A)
 
-**The Problem:** Copilot Studio can't speak A2A yet, so it's excluded from your orchestration layer.
+**The Use Case:** Your coding assistant (Claude Code) needs to ask your customer support bot (Copilot Studio) about a customer's ticket status while helping a developer debug an issue. Or your data analyst (ChatGPT) needs to query Copilot Studio for CRM data to generate a report.
 
-**Why it's funny (but true):** Your CEO wants one unified AI assistant. Your Engineering VP mandated A2A as the standard. Your customer support team built their incredible bot in Copilot Studio (with all those sweet Power Automate flows). Someone's gotta be the mediator at this AI family reunion.
+**The Problem:** Copilot Studio can't speak A2A yet, so your agents can't talk to it directly.
+
+**Why it's funny (but true):** Your CEO wants one unified AI ecosystem. Your Engineering VP mandated A2A as the standard. Your customer support team built their incredible bot in Copilot Studio (with all those sweet Power Automate flows). Someone's gotta be the mediator at this AI family reunion.
 
 ### Without This Proxy
 
 ```
-                    ┌─────────────────┐
-                    │  Smart Router   │
-                    │   (A2A Only)    │
-                    └────────┬────────┘
-                             │
-        ┌────────────────────┼────────────────────┬──────────────┐
-        │                    │                    │              │
-        ▼                    ▼                    ▼              ▼
-   ┌─────────┐         ┌─────────┐         ┌──────────┐   ┌──────────┐
-   │ GitHub  │         │ ChatGPT │         │LangGraph │   │Homegrown │
-   │ Copilot │         │  (A2A)  │         │  (A2A)   │   │  (A2A)   │
-   │  (A2A)  │         └─────────┘         └──────────┘   └──────────┘
-   └─────────┘
+  ┌─────────────┐         ┌──────────┐         ┌──────────┐         ┌──────────┐
+  │   Claude    │  A2A    │ ChatGPT  │  A2A    │LangGraph │  A2A    │Homegrown │
+  │    Code     │◄───────►│  (A2A)   │◄───────►│  (A2A)   │◄───────►│  (A2A)   │
+  │   (A2A)     │         └──────────┘         └──────────┘         └──────────┘
+  └─────────────┘
+        │
+        │ "Hey Copilot Studio, what's the status of ticket #123?"
+        ▼
+        ❌  Can't communicate!
 
-        ❌ Copilot Studio is sitting in the corner, speaking Direct-to-Engine
-        ❌ Your customer support queries can't be routed
-        ❌ Engineering refuses to add "yet another protocol" to the router
-        ❌ The VP of Customer Support is sending passive-aggressive emails
+                                ┌────────────────┐
+                                │ Copilot Studio │
+                                │  (Direct-to-   │
+                                │   Engine only) │
+                                │ + Power        │
+                                │ + Dynamics     │
+                                │ + Dataverse    │
+                                └────────────────┘
+
+        ❌ Agents can't collaborate with Copilot Studio
+        ❌ Protocol mismatch blocks agent-to-agent communication
+        ❌ VP of Customer Support is sending passive-aggressive emails
 ```
 
 ### With This Proxy 🎉
 
 ```
-                    ┌─────────────────┐
-                    │  Smart Router   │
-                    │   (A2A Only)    │
-                    └────────┬────────┘
-                             │
-        ┌────────────────────┼────────────────────┬──────────────┬──────────────┐
-        │                    │                    │              │              │
-        ▼                    ▼                    ▼              ▼              ▼
-   ┌─────────┐         ┌─────────┐         ┌──────────┐   ┌──────────┐   ┌──────────────┐
-   │ GitHub  │         │ ChatGPT │         │LangGraph │   │Homegrown │   │ 🌉 A2A Proxy │
-   │ Copilot │         │  (A2A)  │         │  (A2A)   │   │  (A2A)   │   │              │
-   │  (A2A)  │         └─────────┘         └──────────┘   └──────────┘   └──────┬───────┘
-   └─────────┘                                                                    │
-                                                                                  │ Direct-to-Engine
-                                                                                  ▼
-                                                                         ┌────────────────┐
-                                                                         │ Copilot Studio │
-                                                                         │  + Power       │
-                                                                         │  + Dynamics    │
-                                                                         │  + Dataverse   │
-                                                                         └────────────────┘
+  ┌─────────────┐         ┌──────────┐         ┌──────────┐         ┌──────────┐
+  │   Claude    │  A2A    │ ChatGPT  │  A2A    │LangGraph │  A2A    │Homegrown │
+  │    Code     │◄───────►│  (A2A)   │◄───────►│  (A2A)   │◄───────►│  (A2A)   │
+  │   (A2A)     │         └──────────┘         └──────────┘         └──────────┘
+  └──────┬──────┘
+         │
+         │ A2A: "Ask customer support about ticket #123"
+         ▼
+    ┌─────────────────┐
+    │  🌉 A2A Proxy   │
+    │                 │  ← OBO Token Exchange
+    │  (Protocol      │  ← User Identity Preserved
+    │   Translator)   │
+    └────────┬────────┘
+             │
+             │ Agent SDK (Direct-to-Engine)
+             ▼
+    ┌────────────────┐
+    │ Copilot Studio │
+    │  + Power       │
+    │  + Dynamics    │
+    │  + Dataverse   │
+    └────────────────┘
 
-        ✅ Copilot Studio is now A2A-compliant (via proxy)
-        ✅ Smart router treats all agents equally
+        ✅ Agents can now collaborate with Copilot Studio via A2A
+        ✅ Protocol translation happens seamlessly
         ✅ User identity preserved through OBO token exchange
         ✅ Everyone's happy at the quarterly all-hands meeting
 ```
 
 ### Real-World Benefits
 
-- **Protocol Standardization:** One routing layer, one authentication pattern, one monitoring system
+- **Agent Collaboration:** Enable agent-to-agent communication across different platforms
+- **Protocol Standardization:** All agents speak A2A, proxy handles the translation
+- **User Identity:** OBO flow ensures queries have proper context and permissions
 - **Future-Proofing:** When Copilot Studio adds native A2A support, swap the proxy for direct connection
-- **User Identity:** OBO flow ensures customer support queries have proper context and permissions
 - **No Rewrites:** Leverage existing Copilot Studio investments without starting over
 
 ---

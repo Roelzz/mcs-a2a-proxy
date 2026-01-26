@@ -84,7 +84,9 @@ AGENT_CARD=$(curl -s -H "Authorization: Bearer $TOKEN" "$SERVER_URL/.well-known/
 if echo "$AGENT_CARD" | jq -e '.name' > /dev/null 2>&1; then
     echo -e "${GREEN}✓${NC} Agent card retrieved successfully"
     AGENT_NAME=$(echo "$AGENT_CARD" | jq -r .name)
+    AGENT_URL=$(echo "$AGENT_CARD" | jq -r .url)
     echo -e "  Agent: ${GREEN}${AGENT_NAME}${NC}"
+    echo -e "  Base URL: ${CYAN}${AGENT_URL}${NC}"
 else
     echo -e "${RED}✗${NC} Failed to get agent card"
     echo "$AGENT_CARD"
