@@ -122,11 +122,9 @@ Comprehensive guides for learning and implementation:
 
 | Document | Purpose |
 |----------|---------|
-| **[QUICKSTART.md](QUICKSTART.md)** | Fast setup, testing, and troubleshooting |
 | **[ARCHITECTURE.md](ARCHITECTURE.md)** | Technical architecture and design decisions |
 | **[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)** | How to integrate clients (Python, Node.js, C#, bash) |
-| **[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)** | Deployment options (localhost, cloud, Docker) |
-| **[CONSENT_SETUP_GUIDE.md](CONSENT_SETUP_GUIDE.md)** | Detailed Azure AD permission setup |
+| **[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)** | Deployment options and Azure AD setup |
 | **[TESTING_RESULTS.md](TESTING_RESULTS.md)** | Complete testing report and findings |
 
 ---
@@ -384,23 +382,22 @@ See [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for detailed instructions.
 
 ```
 mcs_proxy_a2a_server/
-├── proxy.py                    # Main application (826 lines)
+├── proxy.py                    # Main application
 ├── .env                        # Configuration (gitignored)
 ├── pyproject.toml              # Dependencies
 ├── uv.lock                     # Locked dependency versions
 │
-├── README.md                   # This file
-├── QUICKSTART.md               # Quick setup guide
+├── README.md                   # This file - overview and quick start
 ├── ARCHITECTURE.md             # Technical architecture
 ├── INTEGRATION_GUIDE.md        # Client integration examples
-├── DEPLOYMENT_GUIDE.md         # Deployment options
-├── CONSENT_SETUP_GUIDE.md      # Azure AD setup
+├── DEPLOYMENT_GUIDE.md         # Deployment options and Azure AD setup
 ├── TESTING_RESULTS.md          # Test report
 │
 ├── setup_consent.sh            # Automated consent setup
 ├── test_after_consent.sh       # Basic test suite
 ├── test_multi_turn.sh          # Multi-turn conversation test
-└── test_concurrent.sh          # Concurrent request test
+├── test_concurrent.sh          # Concurrent request test
+└── test_inspector_setup.sh     # Inspector setup test
 ```
 
 ---
@@ -448,7 +445,20 @@ This project is provided as-is for educational purposes.
 ```bash
 # Solution: Grant API permission consent
 ./setup_consent.sh
-# Or manually in Azure Portal
+
+# If that fails, try:
+# 1. Clear token cache
+az account clear
+az login
+
+# 2. Wait 5-10 minutes for consent to propagate
+
+# 3. Verify consent in Azure Portal:
+# Go to: App registrations → Your app → API permissions
+# Look for green checkmark next to Power Platform permission
+
+# 4. Run test again
+./test_after_consent.sh
 ```
 
 **3. "Connection refused"**
@@ -457,28 +467,66 @@ This project is provided as-is for educational purposes.
 uv run python3 proxy.py
 ```
 
-**4. Slow responses (7-10s)**
+**4. "Power Platform service principal not found"**
+```bash
+# Solution: Create the service principal in your tenant
+az ad sp create --id 8578e004-a5c6-46e7-913e-12f58912df43
+
+# Then run setup script again
+./setup_consent.sh
+```
+
+**5. "Access denied" when running setup script**
+```bash
+# You don't have admin rights. Ask your admin to run:
+az ad app permission admin-consent --id YOUR_CLIENT_ID
+
+# Or use user-level consent URL (setup script will show the URL)
+```
+
+**6. Slow responses (7-10s)**
 ```
 # This is normal! Copilot Studio takes 3-8s to process
 # Not a bug, just the nature of agent processing
 ```
 
-**5. A2A Inspector only shows "Task created with status: completed"**
-```
-# This is a known bug in the A2A Inspector UI
-# The proxy is working correctly - responses are in the JSON
-# Workaround: Use curl to see actual responses:
+**7. A2A Inspector only shows "Task created with status: completed"**
+
+This is a known bug in the A2A Inspector UI. The proxy is working correctly.
+
+**Root Cause:** The Inspector's frontend (`script.ts` lines 1058-1068) only displays `status.state` and ignores `status.message.parts[0].text` for task events.
+
+**Verification - The proxy IS working:**
+```bash
+# Test with curl to see the actual response
 TOKEN=$(az account get-access-token --resource api://YOUR_CLIENT_ID | jq -r .accessToken)
 curl -X POST http://localhost:2009/ \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":"1","method":"message/send","params":{"contextId":"test","message":{"messageId":"1","role":"user","parts":[{"type":"text","text":"Hello"}]}}}' \
-  | jq '.result.status.message.parts[0].text'
+  -d '{
+    "jsonrpc":"2.0",
+    "id":"1",
+    "method":"message/send",
+    "params":{
+      "contextId":"test",
+      "message":{
+        "messageId":"1",
+        "role":"user",
+        "parts":[{"type":"text","text":"Hello"}]
+      }
+    }
+  }' | jq '.'
 
-# See A2A_INSPECTOR_ISSUE.md for full details
+# The response contains the message at:
+# .result.status.message.parts[0].text
 ```
 
-See [QUICKSTART.md#troubleshooting](QUICKSTART.md#troubleshooting) for more.
+**Workarounds:**
+- Use curl or Postman to test (see above)
+- Build a custom A2A client
+- Use the test scripts which parse the JSON correctly
+
+The inspector is useful for testing connectivity and authentication, but not for reading agent responses.
 
 ---
 

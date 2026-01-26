@@ -11,12 +11,173 @@ This guide covers deployment options for the MCS Proxy A2A Server, from local te
 
 ## Table of Contents
 
-1. [Local Deployment (Current)](#local-deployment-current)
-2. [Production Considerations](#production-considerations)
-3. [Cloud Deployment Options](#cloud-deployment-options)
-4. [Docker Deployment](#docker-deployment)
-5. [Security Checklist](#security-checklist)
-6. [Monitoring & Logging](#monitoring--logging)
+1. [Azure AD Permission Setup](#azure-ad-permission-setup)
+2. [Local Deployment (Current)](#local-deployment-current)
+3. [Production Considerations](#production-considerations)
+4. [Cloud Deployment Options](#cloud-deployment-options)
+5. [Docker Deployment](#docker-deployment)
+6. [Security Checklist](#security-checklist)
+7. [Monitoring & Logging](#monitoring--logging)
+
+---
+
+## Azure AD Permission Setup
+
+Before deploying, you must configure Azure AD API permissions for OBO token exchange.
+
+**Error This Fixes:**
+```
+AADSTS65001: The user or administrator has not consented to use the application
+```
+
+### Quick Setup (Automated)
+
+```bash
+# Run the automated setup script
+./setup_consent.sh
+```
+
+This script will:
+- Check if Power Platform API exists in your tenant
+- Add the API permission to your app
+- Attempt to grant admin consent
+- Show alternative options if admin consent fails
+
+### Manual Setup Methods
+
+#### Method 1: Azure Portal (Visual)
+
+1. **Navigate to App Registration:**
+   - Go to: https://portal.azure.com
+   - Search for "App registrations"
+   - Find and click your app
+   - Click "API permissions" in left sidebar
+
+2. **Add Power Platform API Permission:**
+   - Click "+ Add a permission"
+   - Look for "APIs my organization uses"
+   - Search for "PowerApps-Advisor", "Power Platform", or "Dynamics CRM"
+   - Select "Delegated permissions"
+   - Check `user_impersonation` permission
+   - Click "Add permissions"
+
+3. **Grant Admin Consent:**
+   - Click "Grant admin consent for [Your Organization]"
+   - Click "Yes" to confirm
+   - Wait for green checkmarks to appear
+
+**Direct link to your app:**
+```
+https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/CallAnAPI/appId/YOUR_CLIENT_ID
+```
+
+#### Method 2: Azure CLI (Recommended)
+
+```bash
+# 1. Ensure Power Platform service principal exists
+az ad sp show --id 8578e004-a5c6-46e7-913e-12f58912df43
+
+# If not found, create it:
+az ad sp create --id 8578e004-a5c6-46e7-913e-12f58912df43
+
+# 2. Get the permission scope ID
+PERMISSION_ID=$(az ad sp show --id 8578e004-a5c6-46e7-913e-12f58912df43 \
+  --query "oauth2PermissionScopes[?value=='user_impersonation'].id" -o tsv)
+
+# 3. Add API permission to your app
+az ad app permission add \
+  --id YOUR_CLIENT_ID \
+  --api 8578e004-a5c6-46e7-913e-12f58912df43 \
+  --api-permissions $PERMISSION_ID=Scope
+
+# 4. Grant admin consent
+az ad app permission admin-consent --id YOUR_CLIENT_ID
+```
+
+#### Method 3: PowerShell
+
+```powershell
+# Install and connect
+Install-Module Microsoft.Graph -Scope CurrentUser
+Connect-MgGraph -Scopes "Application.ReadWrite.All", "AppRoleAssignment.ReadWrite.All"
+
+# Variables
+$appId = "YOUR_CLIENT_ID"
+$resourceAppId = "8578e004-a5c6-46e7-913e-12f58912df43"
+
+# Get your app and Power Platform SP
+$app = Get-MgApplication -Filter "appId eq '$appId'"
+$resourceSp = Get-MgServicePrincipal -Filter "appId eq '$resourceAppId'"
+
+# Get permission
+$permission = $resourceSp.Oauth2PermissionScopes | Where-Object { $_.Value -eq "user_impersonation" }
+
+# Add permission
+$requiredResourceAccess = @{
+    ResourceAppId = $resourceAppId
+    ResourceAccess = @(@{
+        Id = $permission.Id
+        Type = "Scope"
+    })
+}
+Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess @($requiredResourceAccess)
+
+# Grant consent
+$appSp = Get-MgServicePrincipal -Filter "appId eq '$appId'"
+New-MgOauth2PermissionGrant -ClientId $appSp.Id -ConsentType "AllPrincipals" `
+  -ResourceId $resourceSp.Id -Scope "user_impersonation"
+```
+
+### Verification
+
+**1. Check Azure Portal:**
+- Go to API permissions
+- Look for "PowerApps-Advisor" or "Dynamics CRM"
+- Status should show "Granted for [Your Org]" with green checkmark
+
+**2. Test the server:**
+```bash
+# Get fresh token
+TOKEN=$(az account get-access-token --resource api://YOUR_CLIENT_ID | jq -r .accessToken)
+
+# Test message send
+curl -X POST http://localhost:2009/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc":"2.0",
+    "id":"test-1",
+    "method":"message/send",
+    "params":{
+      "contextId":"test",
+      "message":{"messageId":"1","role":"user","parts":[{"type":"text","text":"Hello"}]}
+    }
+  }'
+
+# Should return task with status, not invalid_grant error
+```
+
+### Troubleshooting
+
+**"Access denied" when granting consent:**
+- You don't have admin rights
+- Ask your Azure AD admin to run: `az ad app permission admin-consent --id YOUR_CLIENT_ID`
+- Or use user-level consent (see setup script output)
+
+**"Power Platform service principal not found":**
+```bash
+az ad sp create --id 8578e004-a5c6-46e7-913e-12f58912df43
+```
+
+**Still getting "invalid_grant" after consent:**
+```bash
+# Clear token cache
+az account clear
+az login
+
+# Wait 5-10 minutes for consent to propagate
+# Get fresh token and test again
+```
 
 ---
 
