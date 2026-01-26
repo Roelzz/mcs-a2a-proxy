@@ -34,7 +34,7 @@ A user is working with an agent that has A2A capabilities. That agent can commun
     │     (A2A)        │
     └────────┬─────────┘
              │
-             │ A2A Protocol
+             │ A2A Protocol (bidirectional)
              │
     ┌────────┼────────┬──────────┬───────────┐
     │        │        │          │           │
@@ -43,9 +43,12 @@ A user is working with an agent that has A2A capabilities. That agent can commun
 │ Cloud │ │OpenAI│ │LangGraph│ │Homegrown│ │ ERP │
 │ Agent │ │Agent │ │ Agent  │ │  Agent  │ │Agent│
 │ (A2A) │ │(A2A) │ │  (A2A) │ │  (A2A)  │ │(A2A)│
-└───────┘ └──────┘ └────────┘ └─────────┘ └─────┘
-
-✅ Your agent can talk to ALL A2A agents
+└───┬───┘ └──┬───┘ └────┬───┘ └────┬────┘ └──┬──┘
+    │        │          │          │          │
+    └────────┴──────────┴──────────┴──────────┘
+                         ▲
+                         │
+            ✅ Bidirectional A2A communication
 
 
      ❌  But it CAN'T talk to Copilot Studio!
@@ -74,7 +77,7 @@ A user is working with an agent that has A2A capabilities. That agent can commun
     │     (A2A)        │
     └────────┬─────────┘
              │
-             │ A2A Protocol
+             │ A2A Protocol (bidirectional)
              │
     ┌────────┼────────┬──────────┬───────────┬─────────────┐
     │        │        │          │           │             │
@@ -83,11 +86,12 @@ A user is working with an agent that has A2A capabilities. That agent can commun
 │ Cloud │ │OpenAI│ │LangGraph│ │Homegrown│ │ ERP │  │ 🌉 A2A Proxy │
 │ Agent │ │Agent │ │ Agent  │ │  Agent  │ │Agent│  │              │
 │ (A2A) │ │(A2A) │ │  (A2A) │ │  (A2A)  │ │(A2A)│  │  (Protocol   │
-└───────┘ └──────┘ └────────┘ └─────────┘ └─────┘  │  Translator) │
-                                                     └──────┬───────┘
-                                                            │
-                                                            │ Agent SDK
-                                                            │ (Direct-to-Engine)
+└───┬───┘ └──┬───┘ └────┬───┘ └────┬────┘ └──┬──┘  │  Translator) │
+    │        │          │          │          │     └──────┬───────┘
+    └────────┴──────────┴──────────┴──────────┘            │
+                         ▲                                  │
+                         │                                  │ Agent SDK
+            ✅ Bidirectional A2A communication               │ (Direct-to-Engine)
                                                             │ + OBO Token Exchange
                                                             │
                                                             ▼
@@ -98,7 +102,7 @@ A user is working with an agent that has A2A capabilities. That agent can commun
                                                    │  + Dataverse   │
                                                    └────────────────┘
 
-✅ Your agent can now talk to ALL agents including Copilot Studio
+✅ Your agent can now communicate bidirectionally with ALL agents including Copilot Studio
 ✅ Protocol translation happens seamlessly
 ✅ User identity preserved through OBO token exchange
 ```
