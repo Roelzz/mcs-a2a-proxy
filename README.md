@@ -104,14 +104,14 @@ uv run python3 proxy.py > /tmp/proxy.log 2>&1 &
 # Check health
 curl http://localhost:2009/health
 
-# Run full test suite
-./test_after_consent.sh
+# Run all tests (recommended)
+./run_all_tests.sh
 
-# Test multi-turn conversations
-./test_multi_turn.sh
-
-# Test concurrent requests
-./test_concurrent.sh
+# Or run individual test suites:
+./test_after_consent.sh       # Basic functionality
+./test_multi_turn.sh           # Multi-turn conversations
+./test_concurrent.sh           # Concurrent requests
+./test_inspector_setup.sh      # Inspector setup
 ```
 
 ---
@@ -393,6 +393,7 @@ mcs_proxy_a2a_server/
 ├── DEPLOYMENT_GUIDE.md         # Deployment options and Azure AD setup
 ├── TESTING_RESULTS.md          # Test report
 │
+├── run_all_tests.sh            # Run all tests (recommended)
 ├── setup_consent.sh            # Automated consent setup
 ├── test_after_consent.sh       # Basic test suite
 ├── test_multi_turn.sh          # Multi-turn conversation test
