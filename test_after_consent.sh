@@ -13,8 +13,14 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-APP_ID="1e5ee70f-eb2f-42c7-ab71-3874b43a02ca"
-SERVER_URL="http://localhost:2009"
+# Load configuration from .env
+if [ -f .env ]; then
+    export $(grep -v '^#' .env | grep -E '^(PORT|AZURE_AD_CLIENT_ID)=' | xargs)
+fi
+
+APP_ID="${AZURE_AD_CLIENT_ID:-1e5ee70f-eb2f-42c7-ab71-3874b43a02ca}"
+PORT="${PORT:-2009}"
+SERVER_URL="http://localhost:${PORT}"
 
 echo -e "${BLUE}========================================${NC}"
 echo -e "${BLUE}MCS Proxy A2A Server - Test Suite${NC}"

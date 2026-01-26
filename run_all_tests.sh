@@ -49,9 +49,15 @@ main() {
     print_status "$YELLOW" "MCS Proxy A2A Server - Full Test Suite"
     print_status "$YELLOW" "=========================================="
 
+    # Load PORT from .env file
+    if [ -f .env ]; then
+        PORT=$(grep -E "^PORT=" .env | cut -d'=' -f2)
+    fi
+    PORT=${PORT:-2009}  # Default to 2009 if not set
+
     # Check if server is running
-    if ! curl -s http://localhost:2009/health > /dev/null 2>&1; then
-        print_status "$RED" "Error: Server is not running on port 2009"
+    if ! curl -s "http://localhost:${PORT}/health" > /dev/null 2>&1; then
+        print_status "$RED" "Error: Server is not running on port ${PORT}"
         print_status "$YELLOW" "Start the server with: uv run python3 proxy.py"
         exit 1
     fi
