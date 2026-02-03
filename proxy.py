@@ -11,7 +11,8 @@ import os
 import json
 import time
 import uuid
-from typing import Optional
+import base64
+from typing import Optional, Dict
 
 from dotenv import load_dotenv
 from msal import ConfidentialClientApplication
@@ -162,6 +163,22 @@ class AzureADUser(SimpleUser):
             self.claims.get("email") or
             self.username
         )
+
+
+class ServiceAccountUser(SimpleUser):
+    """Authenticated service account from client credentials"""
+
+    def __init__(self, client_id: str, tenant_id: str, name: str):
+        super().__init__(client_id)
+        self.client_id = client_id
+        self.tenant_id = tenant_id
+        self.name = name
+        self.is_service_account = True
+
+    @property
+    def display_name(self) -> str:
+        """Get service account display name"""
+        return self.name
 
 
 class AzureADAuthBackend(AuthenticationBackend):
@@ -323,14 +340,208 @@ class AzureADAuthBackend(AuthenticationBackend):
             return None
 
 
+class MultiTenantAuthBackend(AuthenticationBackend):
+    """Multi-tenant authentication backend supporting both JWT and client credentials"""
+
+    def __init__(self):
+        self.proxy_tenant_id = os.getenv("AZURE_AD_TENANT_ID")
+        self.client_id = os.getenv("AZURE_AD_CLIENT_ID")
+
+        # Support multiple audiences (comma-separated)
+        audience_str = os.getenv("AZURE_AD_AUDIENCE", self.client_id)
+        if "," in audience_str:
+            self.audience = [aud.strip() for aud in audience_str.split(",")]
+        else:
+            self.audience = audience_str
+
+        # Load allowed customer tenant IDs
+        allowed_tenants_str = os.getenv("ALLOWED_TENANTS", "")
+        self.allowed_tenants = set([t.strip() for t in allowed_tenants_str.split(",") if t.strip()])
+
+        # Load customer credentials for service account auth
+        customer_creds_str = os.getenv("CUSTOMER_CREDENTIALS", "{}")
+        try:
+            self.customer_credentials = json.loads(customer_creds_str)
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse CUSTOMER_CREDENTIALS: {e}")
+            self.customer_credentials = {}
+
+        # JWKS client cache per tenant
+        self.jwks_clients: Dict[str, PyJWKClient] = {}
+
+        # Validate configuration
+        if not self.proxy_tenant_id or not self.client_id:
+            raise ValueError(
+                "AZURE_AD_TENANT_ID and AZURE_AD_CLIENT_ID required when AUTH_MODE=hybrid"
+            )
+
+        if not self.allowed_tenants:
+            logger.warning("No ALLOWED_TENANTS configured - only service account auth will work")
+
+        logger.info(f"Multi-tenant hybrid auth configured:")
+        logger.info(f"  Proxy Tenant ID: {self.proxy_tenant_id}")
+        logger.info(f"  Client ID: {self.client_id}")
+        logger.info(f"  Audience: {self.audience}")
+        logger.info(f"  Allowed tenants: {len(self.allowed_tenants)} tenants")
+        logger.info(f"  Service accounts: {len(self.customer_credentials)} accounts")
+
+    async def authenticate(self, request):
+        """Authenticate request using JWT or client credentials"""
+
+        # Skip authentication for health check endpoint
+        if request.url.path == "/health":
+            return None
+
+        # Method 1: Try OAuth Authorization header
+        auth_header = request.headers.get("Authorization")
+        if auth_header:
+            parts = auth_header.split()
+
+            # Try Bearer token (JWT)
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                return await self._authenticate_jwt(parts[1])
+
+            # Try Basic auth (client credentials)
+            if len(parts) == 2 and parts[0].lower() == "basic":
+                return await self._authenticate_client_credentials(parts[1])
+
+            logger.warning(f"Invalid Authorization header format: {auth_header[:50]}")
+
+        # No valid authentication found
+        logger.warning("No valid authentication found (no OAuth token or Basic auth)")
+        return None
+
+    async def _authenticate_jwt(self, token):
+        """Authenticate using JWT token from customer tenant"""
+        try:
+            # Step 1: Unsafe decode to extract tenant ID (no signature check)
+            unverified = jwt.decode(token, options={"verify_signature": False})
+            tenant_id = unverified.get("tid")
+
+            if not tenant_id:
+                logger.warning("JWT missing 'tid' claim")
+                return None
+
+            # Step 2: Validate tenant against allowlist
+            if tenant_id not in self.allowed_tenants:
+                logger.warning(f"Tenant {tenant_id} not in allowlist")
+                return None
+
+            logger.info(f"Validating JWT from allowed tenant: {tenant_id}")
+
+            # Step 3: Get or create JWKS client for this tenant
+            if tenant_id not in self.jwks_clients:
+                jwks_url = f"https://login.microsoftonline.com/{tenant_id}/discovery/v2.0/keys"
+                self.jwks_clients[tenant_id] = PyJWKClient(jwks_url)
+                logger.info(f"Created JWKS client for tenant: {tenant_id}")
+
+            jwks_client = self.jwks_clients[tenant_id]
+
+            # Step 4: Get signing key and validate JWT
+            signing_key = jwks_client.get_signing_key_from_jwt(token)
+
+            # Build issuer for this tenant (support v1.0 and v2.0)
+            issuer = [
+                f"https://login.microsoftonline.com/{tenant_id}/v2.0",
+                f"https://sts.windows.net/{tenant_id}/"
+            ]
+
+            claims = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=["RS256"],
+                audience=self.audience,
+                issuer=issuer,
+                options={
+                    "verify_signature": True,
+                    "verify_exp": True,
+                    "verify_aud": True,
+                    "verify_iss": True,
+                }
+            )
+
+            # Extract user information
+            name = claims.get("name", claims.get("preferred_username", "Unknown"))
+            email = claims.get("email", claims.get("preferred_username", ""))
+            oid = claims.get("oid", claims.get("sub", ""))
+
+            user = AzureADUser(
+                name=name,
+                email=email,
+                oid=oid,
+                claims=claims,
+                token=token
+            )
+
+            logger.info(f"Successfully authenticated via multi-tenant JWT: {user.display_name} from tenant {tenant_id}")
+
+            return AuthCredentials(["authenticated", "jwt"]), user
+
+        except jwt.ExpiredSignatureError:
+            logger.warning("JWT token expired")
+            return None
+        except jwt.InvalidAudienceError:
+            logger.warning(f"Invalid audience. Expected: {self.audience}")
+            return None
+        except jwt.InvalidIssuerError as e:
+            logger.warning(f"Invalid issuer: {e}")
+            return None
+        except jwt.InvalidTokenError as e:
+            logger.warning(f"Invalid JWT token: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Error validating JWT: {e}", exc_info=True)
+            return None
+
+    async def _authenticate_client_credentials(self, auth_b64):
+        """Authenticate using Basic auth (client credentials)"""
+        try:
+            # Decode Basic auth: base64(client_id:client_secret)
+            decoded = base64.b64decode(auth_b64).decode('utf-8')
+            parts = decoded.split(':', 1)
+
+            if len(parts) != 2:
+                logger.warning("Invalid Basic auth format")
+                return None
+
+            client_id, client_secret = parts
+
+            # Look up client in customer credentials
+            if client_id not in self.customer_credentials:
+                logger.warning(f"Unknown client ID: {client_id}")
+                return None
+
+            customer_info = self.customer_credentials[client_id]
+
+            # Verify secret
+            if customer_info.get("secret") != client_secret:
+                logger.warning(f"Invalid secret for client: {client_id}")
+                return None
+
+            # Create service account user
+            user = ServiceAccountUser(
+                client_id=client_id,
+                tenant_id=customer_info.get("tenant_id", "unknown"),
+                name=customer_info.get("name", client_id)
+            )
+
+            logger.info(f"Successfully authenticated service account: {user.display_name}")
+
+            return AuthCredentials(["authenticated", "service-account"]), user
+
+        except Exception as e:
+            logger.error(f"Error validating client credentials: {e}", exc_info=True)
+            return None
+
+
 class AzureADAuthMiddleware(BaseHTTPMiddleware):
     """Middleware that enforces Azure AD authentication and returns 401 on failure"""
 
     async def dispatch(self, request: Request, call_next):
         auth_mode = os.getenv("AUTH_MODE", "no-auth")
 
-        # Skip authentication if not in microsoft mode
-        if auth_mode != "microsoft":
+        # Skip authentication if not in microsoft or hybrid mode
+        if auth_mode not in ["microsoft", "hybrid"]:
             return await call_next(request)
 
         # Skip authentication for health check
@@ -349,8 +560,8 @@ class AzureADAuthMiddleware(BaseHTTPMiddleware):
                 status_code=401,
                 content={
                     "error": "Unauthorized",
-                    "message": "Valid Azure AD authentication required. Please provide a valid JWT token in the Authorization header.",
-                    "auth_mode": "microsoft"
+                    "message": "Valid authentication required. Please provide a valid JWT token or Basic auth in the Authorization header.",
+                    "auth_mode": auth_mode
                 }
             )
 
@@ -435,12 +646,13 @@ class CloudConfig:
         return AgentType.PUBLISHED
 
 
-def exchange_token_for_mcs(user_token: str) -> str:
+def exchange_token_for_mcs(user_token: str, user_claims: dict = None) -> str:
     """
     Exchange incoming user token for MCS token using On-Behalf-Of flow.
 
     Args:
         user_token: The user's access token from the A2A request
+        user_claims: Optional JWT claims containing tenant info for cross-tenant OBO
 
     Returns:
         str: Access token for Copilot Studio API
@@ -448,6 +660,15 @@ def exchange_token_for_mcs(user_token: str) -> str:
     Raises:
         Exception: If OBO exchange fails
     """
+    # Detect if this is cross-tenant OBO
+    tenant_id = os.getenv("AZURE_AD_TENANT_ID")
+    if user_claims and "tid" in user_claims:
+        customer_tenant_id = user_claims["tid"]
+        if customer_tenant_id != tenant_id:
+            logger.info(f"Cross-tenant OBO: customer tenant {customer_tenant_id} -> proxy tenant {tenant_id}")
+        # Note: We still use proxy's tenant for authority (proxy's credentials)
+        # The user_token contains the customer's tenant context
+
     logger.info("Attempting OBO token exchange for MCS")
 
     try:
@@ -583,16 +804,16 @@ class MCSProxyExecutor(AgentExecutor):
                 # Update last activity timestamp
                 conv_state["last_activity"] = time.time()
 
-            # Extract user token from request context
-            user_token = self._extract_user_token(context)
+            # Extract user token and claims from request context
+            user_token, user_claims = self._extract_user_token(context)
 
             # Get MCS token
             if user_token:
-                # Exchange token for MCS token via OBO
-                mcs_token = exchange_token_for_mcs(user_token)
+                # JWT auth: Exchange token for MCS token via OBO (possibly cross-tenant)
+                mcs_token = exchange_token_for_mcs(user_token, user_claims)
             else:
-                # No-auth mode: Get token directly with client credentials
-                logger.warning("No-auth mode: Getting MCS token with client credentials (no user context)")
+                # Service account or no-auth mode: Get token directly with client credentials
+                logger.info("Using client credentials for MCS token (service account or no-auth mode)")
                 mcs_token = get_mcs_token_direct()
 
             # Initialize MCS client
@@ -693,57 +914,60 @@ class MCSProxyExecutor(AgentExecutor):
             await event_queue.close()
             raise
 
-    def _extract_user_token(self, context: RequestContext) -> Optional[str]:
+    def _extract_user_token(self, context: RequestContext) -> Optional[tuple]:
         """
-        Extract user token from request context.
+        Extract user token and claims from request context.
 
-        The token should be in the Authorization header of the original HTTP request.
-        For now, we'll extract it from the call_context if available.
-
-        Returns None in no-auth mode.
+        Returns:
+            tuple: (token: str, claims: dict) or (None, None) for service account auth
         """
         auth_mode = os.getenv("AUTH_MODE", "no-auth")
 
         # If no auth mode, return None (will skip OBO exchange)
         if auth_mode == "no-auth":
             logger.debug("Running in no-auth mode - skipping token extraction")
-            return None
+            return None, None
 
-        # Debug: Log what's available in context
-        logger.debug(f"Context type: {type(context)}")
-        logger.debug(f"Has call_context: {hasattr(context, 'call_context')}")
-        if context.call_context:
-            logger.debug(f"call_context type: {type(context.call_context)}")
-            logger.debug(f"call_context has user: {hasattr(context.call_context, 'user')}")
-            if hasattr(context.call_context, 'user'):
-                logger.debug(f"user type: {type(context.call_context.user)}")
-                logger.debug(f"user: {context.call_context.user}")
-
-        # Try to get token from authenticated user (set by middleware)
+        # Try to get user from authenticated context (set by middleware)
         if context.call_context and hasattr(context.call_context, 'user'):
             user_proxy = context.call_context.user
-            logger.debug(f"Got user_proxy: {user_proxy}")
 
             # The user might be wrapped in a proxy, try to get the underlying user
             underlying_user = user_proxy
             if hasattr(user_proxy, '_user'):
                 underlying_user = user_proxy._user
-                logger.debug(f"Got underlying user from proxy: {type(underlying_user)}")
             elif hasattr(user_proxy, 'user'):
                 underlying_user = user_proxy.user
-                logger.debug(f"Got underlying user from proxy: {type(underlying_user)}")
 
+            # Check auth scope to determine auth method
+            if context.call_context and hasattr(context.call_context, 'auth'):
+                auth_scopes = context.call_context.auth.scopes
+
+                # Service account authentication - no user token, will use client credentials
+                if "service-account" in auth_scopes:
+                    if isinstance(underlying_user, ServiceAccountUser):
+                        logger.info(f"Service account auth: {underlying_user.display_name}")
+                        return None, None
+
+                # JWT authentication - extract token for OBO
+                if "jwt" in auth_scopes:
+                    if isinstance(underlying_user, AzureADUser):
+                        if hasattr(underlying_user, 'token') and underlying_user.token:
+                            logger.debug(f"JWT auth: {underlying_user.display_name}")
+                            return underlying_user.token, underlying_user.claims
+
+            # Fallback: Try AzureADUser without scope check (backward compatibility)
             if isinstance(underlying_user, AzureADUser):
                 # Check if this is an MCS header authentication (agent-to-agent)
                 if hasattr(underlying_user, 'claims') and underlying_user.claims.get('source') == 'mcs-headers':
                     logger.info(f"Agent-to-agent call from: {underlying_user.display_name}")
                     logger.info("Using client credentials flow (no OBO) for agent callback")
-                    return None  # Will use client credentials instead of OBO
+                    return None, None
 
                 # Normal JWT authentication
                 if hasattr(underlying_user, 'token') and underlying_user.token:
                     logger.debug(f"Extracted token from authenticated user: {underlying_user.display_name}")
-                    return underlying_user.token
+                    return underlying_user.token, underlying_user.claims
 
         # Fallback: Try to get token directly from headers
         if context.call_context and hasattr(context.call_context, 'headers'):
@@ -752,7 +976,7 @@ class MCSProxyExecutor(AgentExecutor):
                 parts = auth_header.split()
                 if len(parts) == 2 and parts[0].lower() == "bearer":
                     logger.debug("Extracted token from Authorization header")
-                    return parts[1]
+                    return parts[1], None
 
         logger.error("Could not extract user token from request")
         raise Exception("No valid authentication token found in request")
@@ -821,11 +1045,17 @@ app = server.build()
 # Note: Middleware runs in LIFO order (last added runs first)
 auth_mode = os.getenv("AUTH_MODE", "no-auth")
 if auth_mode == "microsoft":
-    logger.info("Enabling Azure AD authentication")
+    logger.info("Enabling Azure AD authentication (single-tenant)")
     # Add our enforcement middleware FIRST (runs last, after auth is set)
     app.add_middleware(AzureADAuthMiddleware)
     # Add Starlette AuthenticationMiddleware SECOND (runs first, sets request.user)
     app.add_middleware(AuthenticationMiddleware, backend=AzureADAuthBackend())
+elif auth_mode == "hybrid":
+    logger.info("Enabling hybrid authentication (multi-tenant)")
+    # Add our enforcement middleware FIRST (runs last, after auth is set)
+    app.add_middleware(AzureADAuthMiddleware)
+    # Add Starlette AuthenticationMiddleware SECOND (runs first, sets request.user)
+    app.add_middleware(AuthenticationMiddleware, backend=MultiTenantAuthBackend())
 else:
     logger.info("Running in no-auth mode (authentication disabled)")
     logger.warning("WARNING: No authentication enabled! Only use for local testing.")

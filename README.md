@@ -481,6 +481,192 @@ See [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for detailed instructions.
 
 ---
 
+## 🏢 Multi-Tenant Deployment
+
+### Overview
+
+The proxy supports **multi-tenant hybrid authentication**, enabling a single proxy instance hosted by a partner to accept requests from multiple customer tenants.
+
+**Use Case:** Partner hosts proxy in their tenant. Multiple customers (with agents in their own tenants) can authenticate and call the proxy, which forwards requests to the partner's Copilot Studio.
+
+### Architecture
+
+```
+Customer Tenant A     Customer Tenant B     Customer Tenant C
+      │                     │                     │
+      │ JWT (user)         │ Client Creds         │ JWT (user)
+      ▼                     ▼                     ▼
+┌─────────────────────────────────────────────────────────┐
+│              Partner-Hosted MCS Proxy                   │
+│                                                          │
+│  ✓ Validates JWTs from allowed customer tenants         │
+│  ✓ Validates client credentials for service accounts    │
+│  ✓ Cross-tenant OBO token exchange                      │
+└────────────────────┬────────────────────────────────────┘
+                     │
+                     ▼
+              Partner's Copilot Studio
+```
+
+### Authentication Methods
+
+**1. JWT Authentication (User Context)**
+- Customer issues JWT for end-user in their tenant
+- Proxy validates JWT against customer's tenant JWKS
+- Proxy performs cross-tenant OBO to get MCS token
+- User identity preserved in Copilot Studio calls
+
+**2. Client Credentials (Service Account)**
+- Customer uses client ID/secret (Basic auth)
+- Proxy validates credentials against configured mapping
+- Proxy gets MCS token with client credentials (no user context)
+- Suitable for background jobs and automated processes
+
+### Configuration
+
+Edit `.env` for multi-tenant mode:
+
+```bash
+# Enable hybrid authentication
+AUTH_MODE=hybrid
+
+# Allowed customer tenant IDs (comma-separated)
+ALLOWED_TENANTS=customer-tenant-a,customer-tenant-b,customer-tenant-c
+
+# Customer service account credentials (JSON format)
+CUSTOMER_CREDENTIALS={"service-account-1": {"secret": "secret-1", "tenant_id": "customer-tenant-a", "name": "Customer A"}}
+```
+
+### Customer Onboarding
+
+**Step 1: Configure Partner App for Multi-Tenant**
+```bash
+# In Azure Portal → App registrations → Your app → Authentication
+# Change "Supported account types" to:
+# "Accounts in any organizational directory (Any Azure AD directory - Multitenant)"
+```
+
+**Step 2: Generate Admin Consent URL**
+```bash
+# Replace YOUR_CLIENT_ID with partner's proxy app ID
+# Replace CUSTOMER_TENANT_ID with customer's tenant ID
+https://login.microsoftonline.com/CUSTOMER_TENANT_ID/adminconsent\
+?client_id=YOUR_CLIENT_ID\
+&redirect_uri=https://your-proxy-domain.com/consent-callback
+```
+
+**Step 3: Customer Admin Grants Consent**
+- Customer admin visits consent URL
+- Reviews permissions (Power Platform API access)
+- Grants admin consent for their tenant
+
+**Step 4: Update Proxy Configuration**
+```bash
+# Add customer tenant to allowlist
+ALLOWED_TENANTS=existing-tenants,NEW_CUSTOMER_TENANT_ID
+
+# Optionally, create service account credentials
+CUSTOMER_CREDENTIALS={"customer-service-account": {"secret": "generated-secret", "tenant_id": "customer-tenant-id", "name": "Customer Name"}}
+
+# Restart proxy
+```
+
+**Step 5: Customer Configuration**
+
+Option A - JWT Auth (User Context):
+```bash
+# Customer's agent acquires token for user
+TOKEN=$(az account get-access-token \
+  --tenant CUSTOMER_TENANT_ID \
+  --resource api://PARTNER_CLIENT_ID | jq -r .accessToken)
+
+# Call proxy with Bearer token
+curl -X POST https://partner-proxy.com/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{...A2A request...}'
+```
+
+Option B - Client Credentials (Service Account):
+```bash
+# Call proxy with Basic auth
+curl -X POST https://partner-proxy.com/ \
+  -u "service-account-client-id:secret" \
+  -H "Content-Type: application/json" \
+  -d '{...A2A request...}'
+```
+
+### Security Considerations
+
+**Tenant Isolation:**
+- Only explicitly allowed tenants can authenticate
+- Unauthorized tenants receive 403 Forbidden
+- Each tenant's tokens validated with tenant-specific JWKS
+
+**Token Management:**
+- Full JWT signature and claims validation
+- Token expiration enforced
+- No token persistence (used only for immediate OBO)
+
+**Credential Storage:**
+- Service account secrets in environment variables
+- For production: Use Azure Key Vault or similar
+
+**Audit Logging:**
+- All requests logged with tenant ID and user/service account identity
+- Failed authentication attempts logged
+
+### Testing Multi-Tenant Setup
+
+```bash
+# Test with hybrid authentication
+./test_hybrid_auth.sh
+
+# Test JWT from customer tenant
+TOKEN=$(az account get-access-token \
+  --tenant CUSTOMER_TENANT_ID \
+  --resource api://YOUR_CLIENT_ID | jq -r .accessToken)
+
+curl -X POST http://localhost:2009/ \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": "1",
+    "method": "message/send",
+    "params": {
+      "contextId": "customer-test",
+      "message": {
+        "messageId": "1",
+        "role": "user",
+        "parts": [{"type": "text", "text": "Hello from customer tenant"}]
+      }
+    }
+  }'
+
+# Test client credentials
+curl -X POST http://localhost:2009/ \
+  -u "service-account-id:secret" \
+  -H "Content-Type: application/json" \
+  -d '{...same request...}'
+```
+
+### Backward Compatibility
+
+Existing single-tenant deployments with `AUTH_MODE=microsoft` continue working without any changes. Multi-tenant is opt-in via `AUTH_MODE=hybrid`.
+
+### Scaling for Multiple Customers
+
+**Current Setup:** In-memory state per proxy instance
+
+**Production Scaling:**
+- Deploy multiple proxy instances behind load balancer
+- Use Redis for shared conversation state
+- Each customer's requests can hit any proxy instance
+- Session affinity not required (stateless OBO exchange)
+
+---
+
 ## 📖 Learning Resources
 
 ### What This Project Teaches
